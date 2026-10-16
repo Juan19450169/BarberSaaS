@@ -1,0 +1,1 @@
+export { createServiceRouter } from './infrastructure/service.routes';

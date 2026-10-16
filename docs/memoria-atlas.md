@@ -1,12 +1,14 @@
-## Memoria Atlas — Barber SaaS
+# Memoria Atlas — Barber SaaS
 
 ## Última actualización
-2026-07-20 (aprobación final de Ares)
+2026-07-20 (corrección post-aprobación: módulo `auth`)
 
 ## Arquitectura general
-Monolito modular (Node.js + Express) con frontend React + Vite, multi-tenant de esquema compartido (`tenant_id`), base de datos MySQL. 5 módulos de dominio: appointments, clients, services, employees, dashboard. Documentación completa en `ARCHITECTURE.md`.
+Monolito modular (Node.js + Express) con frontend React + Vite, multi-tenant de esquema compartido (`tenant_id`), base de datos MySQL. **6 módulos** de dominio: appointments, clients, services, employees, dashboard, **auth** (corrección post-aprobación). Documentación completa en `ARCHITECTURE.md`.
 
-**Estado: Aprobada oficialmente por Ares** como arquitectura oficial del MVP. Validado cumplimiento con PRODUCT.md, DECISIONS.md, FUNCTIONAL_REQUIREMENTS.md; coherencia con ROADMAP.md; ausencia de sobreingeniería.
+**Estado: Aprobada oficialmente por Ares** (v1.0) como arquitectura oficial del MVP. Validado cumplimiento con PRODUCT.md, DECISIONS.md, FUNCTIONAL_REQUIREMENTS.md; coherencia con ROADMAP.md; ausencia de sobreingeniería.
+
+**⚠️ Corrección pendiente de re-validación por Ares (v1.0.1):** se detectó, durante el inicio de implementación por Forge, que faltaba un módulo `auth/` explícito dueño de la entidad `User`. Ya documentado en `ARCHITECTURE.md` Secciones 5.1 y 10. No cambia ninguna otra decisión previa.
 
 ## Tecnologías elegidas
 - Frontend: React + Vite + JavaScript (sin TypeScript)
@@ -26,6 +28,7 @@ Monolito modular (Node.js + Express) con frontend React + Vite, multi-tenant de 
 8. **Soft delete universal** — ninguna entidad de negocio se borra físicamente (RF-CLI-006, RF-SER-004, RF-EMP-007).
 9. **Máquina de estados de citas** — transiciones explícitas, `Finalizada`/`Cancelada` terminales.
 10. **Conflictos de horario con `SELECT ... FOR UPDATE`** — transacción MySQL nativa para evitar doble reserva por condición de carrera.
+11. **Módulo `auth` independiente** (corrección post-aprobación) — dueño exclusivo de la entidad `User` y su ciclo de vida (login, creación de cuenta, cambio de contraseña); distinto del middleware `shared/middleware/auth.js`, que solo verifica el JWT en cada request. `employees` referencia `user_id` pero nunca accede directamente a la tabla `users`.
 
 ## Restricciones del proyecto
 - Equipo: pequeño (1-4 devs), experiencia en Node.js/Express/React/JS puro (sin TypeScript).
@@ -59,4 +62,5 @@ Monolito modular (Node.js + Express) con frontend React + Vite, multi-tenant de 
 ## Pendiente de definir
 - Ubicación geográfica real de las primeras barberías-cliente (para elegir región de Render/Railway).
 - Si el equipo crece más allá de 2-3 devs, evaluar `eslint-plugin-boundaries` para reforzar límites entre módulos.
+- **Prioritario:** comunicar a Ares la corrección del módulo `auth` (v1.0.1) para su validación formal, antes de que Forge continúe construyendo sobre esta estructura (WF-002/WF-003/WF-006).
 

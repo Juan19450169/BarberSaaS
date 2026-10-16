@@ -83,6 +83,26 @@ Todas las entidades de dominio (excepto tablas puente) implementan **soft delete
 
 Organización **feature-based** (por módulo de dominio), no por tipo técnico. Cada módulo backend sigue capas internas: `domain/`, `application/`, `infrastructure/`, `interface/`, con un único punto de entrada público (`index.js`).
 
+### 5.1 — Módulo `auth` (adición — ver Sección 10, corrección post-aprobación)
+
+La entidad `User` (Sección 4) y su ciclo de vida (login, creación de cuenta, cambio de contraseña, validación de credenciales) requieren un módulo propio, `modules/auth/`, con las mismas 4 capas que los demás módulos:
+
+```
+modules/
+├── auth/
+│   ├── domain/          # Entidad User, reglas de rol
+│   ├── application/     # Casos de uso: login, crear cuenta, cambiar contraseña
+│   ├── infrastructure/  # UserRepository (vía repositorio base, mismo tenant scoping)
+│   ├── interface/       # POST /api/auth/login
+│   └── index.js         # Expone: verifyCredentials(), getUserById() — nada más
+```
+
+**No es un 6º módulo de negocio** en el sentido de `FUNCTIONAL_REQUIREMENTS.md` (no mapea a un bloque de RF propio) — es infraestructura de identidad y acceso, pero con reglas de negocio reales (hash de contraseña, validación de roles), por lo que no puede vivir dentro de `shared/` (reservado para infraestructura técnica sin reglas de negocio propias).
+
+**Diferencia con `shared/middleware/auth.js`:** el middleware compartido *verifica* el JWT en cada request (transversal, usado por todos los módulos); `modules/auth/` es el *dueño* de los datos y reglas de la entidad `User`. Ambos coexisten.
+
+**Regla de acceso:** `modules/employees/` puede almacenar una referencia `user_id`, pero nunca accede directamente a la tabla `users` — debe pasar por lo que `modules/auth/index.js` expone (ej. `getUserById()`), respetando la regla de no-importación entre internals de módulos (punto 1 de los estándares obligatorios).
+
 ### Estándares obligatorios
 
 1. Ningún módulo importa archivos internos de otro módulo — solo lo expuesto en su `index.js`.

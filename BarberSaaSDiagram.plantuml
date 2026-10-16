@@ -1,0 +1,36 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Administrador" as Admin
+actor "Barbero" as Barber
+actor "Recepcionista" as Recep
+actor "Cliente" as Client
+
+rectangle "BarberSaaS System" {
+  usecase "CU01: Autenticarse en el sistema" as UC1
+  usecase "CU02: Registrar Usuarios / Personal" as UC2
+  usecase "CU03: Administrar Servicios" as UC3
+  usecase "CU04: Consultar Agenda" as UC4
+  usecase "CU05: Agendar Cita" as UC5
+  usecase "CU06: Cancelar Cita" as UC6
+  usecase "CU07: Validar Disponibilidad" as UC7
+}
+
+Admin --> UC1
+Admin --> UC2
+Admin --> UC3
+
+Barber --> UC1D
+Barber --> UC4
+
+Recep --> UC1
+Recep --> UC4
+Recep --> UC5
+Recep --> UC6
+
+Client --> UC5
+Client --> UC6
+
+UC5 .> UC7 : <<include>>
+@endscript
