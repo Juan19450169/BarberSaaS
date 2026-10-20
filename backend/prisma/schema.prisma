@@ -14,10 +14,12 @@ datasource db {
 }
 
 enum Role {
+  SUPERADMIN
   OWNER
   ADMIN 
   BARBER
   RECEPTIONIST
+  CUSTOMER
 }
 
 enum UserStatus {
@@ -25,6 +27,17 @@ enum UserStatus {
   INACTIVE
   SUSPENDED
   PENDING_VERIFICATION
+}
+
+model SuperAdmin {
+  id                String        @id @default(uuid())    @db.Uuid
+  email             String        @unique
+  passwordHash      String        @map("password_hash")
+  name              String        
+  createdAt         DateTime      @default(now())         @map("created_at")    @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt              @map("updated_at")    @db.Timestamptz(3)
+
+  @@map("super_admins")
 }
 
 model Tenant {
@@ -37,6 +50,7 @@ model Tenant {
   // RELACIONES INVERSAS (Multiples modelos pueden apuntar a Tenant)
   users User[]
   services Service[]
+  barberProfiles BarberProfile[]
 
   @@map("tenants")
 }
@@ -51,6 +65,7 @@ model User {
   updatedAt        DateTime    @updatedAt                 @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  barberProfile BarberProfile?
 
   @@unique([tenantId, email])
   @@map("users")
@@ -72,5 +87,44 @@ model Service {
 
   
   @@map("services")
+}
+
+model BarberProfile {
+  id                    String      @id               @default(uuid())    @db.Uuid
+  tenantId              String      @map("tenant_id")                     @db.Uuid
+  userId                String      @unique           @map("user_id")     @db.Uuid
+  bio                   String?     
+  specialties           String[]    @default([])
+  //Invariente de dominio: 0.00 <= commissionRate <= 100.00
+  commissionRate        Decimal     @map("commission_rate")               @db.Decimal(5,2)
+  isActive              Boolean     @default(true)    @map("is_active")
+  createdAt             DateTime    @default(now())   @map("created_at")  @db.Timestamptz(3)
+  updatedAt             DateTime    @updatedAt        @map("updated_at")  @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schedules Schedule[]
+
+  @@index([tenantId, isActive])
+  @@map("barber_profiles")
+}
+
+model Schedule {
+  id              String   @id @default(uuid()) @db.Uuid
+  barberProfileId String   @map("barber_profile_id") @db.Uuid
+  /// 0 = Domingo ... 6 = Sábado
+  dayOfWeek       Int      @map("day_of_week") @db.SmallInt
+  /// Formato "HH:mm"
+  startTime       String   @map("start_time") @db.VarChar(5)
+  /// Formato "HH:mm"
+  endTime         String   @map("end_time") @db.VarChar(5)
+  isWorking       Boolean  @default(true) @map("is_working")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  barberProfile BarberProfile @relation(fields: [barberProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([barberProfileId, dayOfWeek])
+  @@map("schedules")
 }
 

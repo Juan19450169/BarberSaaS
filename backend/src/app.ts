@@ -4,6 +4,7 @@ import { prisma } from './config/prisma';
 import { authMiddleware, createAuthRouter } from './modules/auth';
 import { createTenantRouter } from './modules/tenants';
 import { createServiceRouter } from './modules/services';
+import { createBarberRouter } from './modules/barbers';
 
 dotenv.config();
 
@@ -21,6 +22,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/auth', createAuthRouter(prisma));
 app.use('/api/tenants', createTenantRouter(prisma));
 app.use('/api/services', createServiceRouter(prisma, authMiddleware));
+app.use('/api/barbers', createBarberRouter({prisma, authMiddleware}));
 
 // Inicio del servidor HTTP
 const PORT = process.env.PORT || 3000;
