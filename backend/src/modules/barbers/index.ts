@@ -1,0 +1,1 @@
+export { createBarberRouter } from './infrastructure/barber.routes';
