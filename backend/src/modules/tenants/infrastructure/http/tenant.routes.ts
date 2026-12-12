@@ -17,6 +17,24 @@ export function createTenantRouter(prisma: PrismaClient): Router {
 
     router.post('/register', controller.register);
     router.get('/me', authMiddleware, controller.me);
+    router.get('/by-slug/:slug', async (req, res, next) => {
+        try {
+            const slug = String(req.params.slug ?? '').trim().toLowerCase();
+            const tenant = await prisma.tenant.findUnique({
+                where: { slug },
+                select: { id: true, name: true, slug: true, status: true },
+            });
+            if (!tenant) {
+                res.status(404).json({
+                    error: { code: 'TENANT_NOT_FOUND', message: 'Barbería no encontrada' },
+                });
+                return;
+            }
+            res.status(200).json(tenant);
+        } catch (err) {
+            next(err);
+        }
+    });
 
     return router;
 }

@@ -1,20 +1,20 @@
 import type { User } from './User.ts'
+import type { TransactionContext } from '../../../shared/database/TransactionContext';
 
 export interface IUserRepository {
-    /* Busca por Email dentro de un tenant específico */
+    findByEmail(email: string, tenantId: string, ctx?: TransactionContext): Promise<User | null>;
 
-    findByEmail(email: string, tenantId: string): Promise<User | null>;
+    findById(id: string, ctx?: TransactionContext): Promise<User | null>;
 
-    /**
-   * ATENCIÓN: no recibe tenantId (firma solicitada). El id es UUID global,
-   * pero el caso de uso debe validar que user.tenantId coincida con el del contexto.
-   * Recomendado: migrar a findById(id, tenantId).
-   */
+    findByIdAndTenant(
+        id: string,
+        tenant: string,
+        ctx?: TransactionContext,
+    ): Promise<User | null>;
 
-    findById(id: string, tenantId: string): Promise<User | null>;
+    findAllByTenant(tenantId: string, ctx?: TransactionContext): Promise<User[]>;
 
-    /* Crea o Actualiza. El tenantId del usuario es inmutable una vez persistido */
-
-    save(user: User): Promise<void>;
+    /** Crea ó actualiza. El tenant del usuario es inmutable una vez persisitido */
+    save(user: User, ctx?: TransactionContext): Promise<void>;
 
 }

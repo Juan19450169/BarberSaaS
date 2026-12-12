@@ -1,6 +1,10 @@
-import {Prisma,type PrismaClient,type User as UserModel,} from '@prisma/client';
+import {
+  Prisma,
+  type PrismaClient,
+  type User as UserModel,} from '@prisma/client';
+import type { TransactionContext } from '../../../shared/database/TransactionContext';
 import type { IUserRepository } from '../domain/IUserRepository';
-import { User, type UserRole, type UserStatus } from '../domain/User';
+import { User, type UserRole } from '../domain/User';
 
 export type UserRepositoryErrorCode = 
 | 'EMAIL_ALREADY_EXISTS'
@@ -22,13 +26,20 @@ export class UserRepositoryError extends Error {
 export class PrismaUserRepository implements IUserRepository {
   constructor(private readonly prisma: PrismaClient){}
 
-  async findByEmail(email: string, tenantId: string): Promise<User | null> {
+  async findByEmail(
+    email: string, 
+    tenantId: string,
+    ctx?: TransactionContext
+    ): Promise<User | null> {
+
     try {
       // Requiere @@unique([tenantId, email]) en el schema.
-      const row = await this.prisma.user.findFirst({
+      const row = await this.client(ctx).user.findUnique({
         where: {
-            email: email.trim().toLowerCase(),
-            tenantId,
+            tenantId_email: {
+              tenantId,
+              email: email.trim().toLowerCase()
+            }
             
         },
       });
@@ -39,13 +50,10 @@ export class PrismaUserRepository implements IUserRepository {
     }
   }
 
-  async findById(id: string, tenantId: string): Promise<User | null> {
+  async findById(id: string, ctx?: TransactionContext): Promise<User | null> {
     try {
-      const row = await this.prisma.user.findFirst({ 
-        where: { 
-          id,
-          tenantId 
-        },
+      const row = await this.client(ctx).user.findUnique({ 
+        where: { id }
       });
 
       return row ? this.toDomain(row) : null;
@@ -54,27 +62,98 @@ export class PrismaUserRepository implements IUserRepository {
     }
   }
 
-  async save(user: User): Promise<void>{
-    const { id, tenantId, email, passwordHash, role, status } =
-    user.toPrimitives();
-
+  async findByIdAndTenant(
+    id: string, 
+    tenantId: string, 
+    ctx?: TransactionContext
+  ): Promise <User | null> {
     try {
-      await this.prisma.$transaction(async (tx) => {
-        //El where incluye tenantId: nunca modifica filas de otro tenant.
-        const { count } = await tx.user.updateMany({
-          where: { id, tenantId },
-          data: { email, passwordHash, role, status },
-        });
-
-        if (count === 0) {
-          await tx.user.create({
-            data: { id, tenantId, email, passwordHash, role, status },
-          });
+      const row =
+      await this.client(ctx).user.findFirst({
+        where: {
+          id,
+          tenantId
         }
       });
+      return row ? this.toDomain(row) : null;
     } catch (error: unknown) {
-      throw this.toRepositoryError(error, 'Filed to save user');
+      throw this.toRepositoryError(error, 'Failed to find user by id and tenant');
     }
+    
+  }
+
+  async findAllByTenant(
+    tenantId: string, 
+    ctx?: TransactionContext
+  ): Promise<User[]> {
+    try {
+      const rows = await this.client(ctx).user.findMany({
+        where: { tenantId },
+        orderBy: { email: 'asc'}
+      });
+      return rows.map((row) => this.toDomain(row));
+    } catch (error: unknown) {
+      throw this.toRepositoryError(error, 'Failed to list users by tenant')
+    }
+  }
+  async save(
+    user: User, 
+    ctx?: TransactionContext
+    ): Promise<void> {
+    const { 
+      id,
+      tenantId,
+      email,
+      passwordHash,
+      fullName,
+      role, 
+      status
+    } = user.toPrimitives();
+    try {
+      await this.run(ctx, async (tx) => {
+        //El where incluye tenantId: nunca modifica filas de otro tenant
+        const { count } = await tx.user.updateMany({
+          where: { 
+            id,
+            tenantId
+          },
+          data: {
+            email,
+            passwordHash,
+            fullName,
+            role,
+            status
+          }
+        });
+
+        if(count === 0) {
+          await tx.user.create({
+            data: {
+              id,
+              tenantId,
+              email,
+              passwordHash,
+              fullName,
+              role,
+              status
+            }
+          })
+        }
+      })
+    } catch (error: unknown) {
+      throw this.toRepositoryError(error, 'Failed to save user');
+    }
+  }
+
+  private client(ctx?: TransactionContext): Prisma.TransactionClient {
+    return ctx ?? this.prisma;
+  }
+
+  private run<T>(
+    ctx: TransactionContext | undefined,
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return ctx !== undefined ? work(ctx) : this.prisma.$transaction(work);
   }
 
   private toDomain(row: UserModel): User {
@@ -83,8 +162,9 @@ export class PrismaUserRepository implements IUserRepository {
       tenantId: row.tenantId,
       email: row.email,
       passwordHash: row.passwordHash,
-      role: row.role,
-      status: row.status,
+      fullName: row.fullName,
+      role: row.role as UserRole,
+      status: row.status
     });
   }
 

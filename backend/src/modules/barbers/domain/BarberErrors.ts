@@ -23,10 +23,10 @@ export class BarberNotFoundError extends BarberDomainError {
     }
 }
 
-export class BarberEmailAlreadyExistsError extends BarberDomainError {
-    public readonly code = "BARBER_EMAIL_ALREADY_EXISTS";
+export class BarberProfileAlreadyExistsError extends BarberDomainError {
+    public readonly code = "BARBER_PROFILE_ALREADY_EXISTS";
 
-    public constructor(email: string) {
-        super(`El email ${email} ya esta registrado enn el tenant`);
+    public constructor(userId: string) {
+        super(`El email ${userId} ya tiene un perfil de barbero`);
     }
 }

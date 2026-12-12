@@ -1,8 +1,10 @@
 import jsonwebtoken, { type JwtPayload } from 'jsonwebtoken'
 import {
     ExpiredTokenError,
+    InsufficientTokenPermissionsError,
     InvalidTokenError,
     type ITokenManager,
+    type SuperAdminTokenPayload,
     type TokenPayload
 } from '../application/ports/ITokenManager';
 import { USER_ROLES, type UserRole } from '../domain/User';
@@ -10,6 +12,8 @@ import { USER_ROLES, type UserRole } from '../domain/User';
 const ALGORITHM = 'HS256' as const;
 const MIN_SECRET_LENGTH = 32;
 const DEFAULT_EXPIRES_IN_SECONDS = 15* 60;
+const SUPERADMIN_ROLE = 'SUPERADMIN' as const;
+const SUPERADMIN_TOKEN_TYPE = 'SUPERADMIN_GLOBAL' as const;
 
 export interface JwtTokenManagerConfig {
     readonly secret : string;
@@ -36,16 +40,16 @@ export class JwtTokenManager implements ITokenManager {
         }
 
         const rawExpiration = env.JWT_EXPIRES_IN_SECONDS;
-        const parsedExpiration = rawExpiration ? Number(rawExpiration) : NaN;
+        //const parsedExpiration = rawExpiration ? Number(rawExpiration) : NaN;
         const expiresInSeconds =
-        Number.isInteger(parsedExpiration) && parsedExpiration > 0
-        ? parsedExpiration
-        : DEFAULT_EXPIRES_IN_SECONDS;
+        rawExpiration === undefined || rawExpiration === ''
+        ? DEFAULT_EXPIRES_IN_SECONDS
+        : Number(rawExpiration);
 
     return new JwtTokenManager({
         secret,
         expiresInSeconds,
-        ...(env.JWT_ISSUER !== undefined && { issuer: env.JWT_ISSUER }),
+        issuer: process.env.JWT_ISSUER ?? 'barbersaas-api',
         });
     }
 
@@ -62,11 +66,31 @@ export class JwtTokenManager implements ITokenManager {
         );
     }
 
+    generateSuperAdminToken(payload: SuperAdminTokenPayload): string {
+        return jsonwebtoken.sign(
+            {role: payload.role, type: payload.type },
+            this.config.secret,
+            {
+                algorithm: ALGORITHM,
+                subject: payload.sub,
+                expiresIn: this.config.expiresInSeconds,
+                ...(this.config.issuer !== undefined && { issuer: this.config.issuer }),
+            }
+        )
+    }
+
     verifyToken(token: string): TokenPayload {
-        let decoded: string | JwtPayload;
+        return this.toPayload(this.decode(token));
+    }
+
+    verifySuperAdminToken(token: string): SuperAdminTokenPayload {
+        return this.toSuperAdminPayload(this.decode(token));
+    }
+
+    private decode(token: string): string | JwtPayload {
 
     try {
-        decoded = jsonwebtoken.verify(token, this.config.secret, {
+        return jsonwebtoken.verify(token, this.config.secret, {
         algorithms: [ALGORITHM],
         ...(this.config.issuer !== undefined && { issuer: this.config.issuer }),
         });
@@ -76,9 +100,7 @@ export class JwtTokenManager implements ITokenManager {
         }
         throw new InvalidTokenError('Invalid token', error);
     }
-
-    return this.toPayload(decoded);
-    }
+}
 
     private toPayload(decoded: string | JwtPayload): TokenPayload {
     if (typeof decoded === 'string') {
@@ -103,10 +125,31 @@ export class JwtTokenManager implements ITokenManager {
     return { userId: sub, tenantId, role };
     }
 
+    private toSuperAdminPayload(decoded: string | JwtPayload): SuperAdminTokenPayload {
+        if(typeof decoded === 'string') {
+            throw new InvalidTokenError('Malformed token payload');
+        }
+
+        const { sub, role, type } = decoded as JwtPayload & {
+            role?: unknown;
+            type?: unknown;
+        };
+
+        if (typeof sub !== 'string' || sub === '') {
+            throw new InvalidTokenError('Token subject is missing');
+        }
+
+        if (role !== SUPERADMIN_ROLE || type !== SUPERADMIN_TOKEN_TYPE) {
+            throw new InsufficientTokenPermissionsError();
+        }
+
+        return { sub, role: SUPERADMIN_ROLE, type: SUPERADMIN_TOKEN_TYPE}
+    }
+
     private isUserRole(value: unknown): value is UserRole {
     return (
-      typeof value === 'string' &&
-      (USER_ROLES as readonly string[]).includes(value)
+        typeof value === 'string' &&
+        (USER_ROLES as readonly string[]).includes(value)
     );
     }
 }

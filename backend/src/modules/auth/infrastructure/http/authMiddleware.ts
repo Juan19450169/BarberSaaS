@@ -1,5 +1,3 @@
-
-
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import {
   ExpiredTokenError,
@@ -8,6 +6,7 @@ import {
   type TokenPayload,
 } from '../../application/ports/ITokenManager';
 import { JwtTokenManager } from '../JwtTokenManager';
+import { prisma } from '../../../../config/prisma';
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -25,10 +24,13 @@ function sendError(res: Response, status: number, code: string, message: string)
   res.status(status).json({ error: { code, message } });
 }
 
+export type TenantActiveChecker = (tenantId: string) => Promise<boolean>;
+
 export function createAuthMiddleware(
   resolveTokenManager: () => ITokenManager,
+  checkTenantActive?: TenantActiveChecker,
 ): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction): void => {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authorization = req.header('authorization');
     const match = authorization !== undefined ? BEARER_REGEX.exec(authorization) : null;
 
@@ -60,6 +62,24 @@ export function createAuthMiddleware(
       return;
     }
 
+    if (checkTenantActive !== undefined) {
+      try {
+        const isActive = await checkTenantActive(payload.tenantId);
+        if (!isActive) {
+          sendError(
+            res,
+            403,
+            'TENANT_NOT_ACTIVE',
+            'La barbería se encuentra inactiva o suspendida.',
+          );
+          return;
+        }
+      } catch (error: unknown) {
+        next(error);
+        return;
+      }
+    }
+
     req.user = {
       userId: payload.userId,
       tenantId: payload.tenantId,
@@ -79,4 +99,15 @@ function getTokenManager(): ITokenManager {
   return tokenManagerInstance;
 }
 
-export const authMiddleware: RequestHandler = createAuthMiddleware(getTokenManager);
+const defaultCheckTenantActive: TenantActiveChecker = async (tenantId: string) => {
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { status: true },
+  });
+  return tenant?.status === 'ACTIVE';
+};
+
+export const authMiddleware: RequestHandler = createAuthMiddleware(
+  getTokenManager,
+  defaultCheckTenantActive,
+);

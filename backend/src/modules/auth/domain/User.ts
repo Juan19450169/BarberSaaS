@@ -1,4 +1,4 @@
-export const USER_ROLES = ["SUPERADMIN",'OWNER', 'ADMIN', 'BARBER', 'RECEPTIONIST', "CUSTOMER"] as const ;
+export const USER_ROLES = ['OWNER', 'ADMIN', 'BARBER', 'RECEPTIONIST', "CUSTOMER"] as const ;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export const USER_STATUSES = [
@@ -20,6 +20,7 @@ export interface UserProps {
     readonly tenantId: string;
     readonly email: string;
     readonly passwordHash: string;
+    readonly fullName: string | null;
     readonly role: UserRole;
     readonly status: UserStatus;
 }
@@ -31,10 +32,10 @@ export class User {
 
     static create(props: UserProps): User {
         const email = props.email.trim().toLowerCase();
+        const fullName = props.fullName === null ? null: props.fullName.trim();
+        const status = props.status.trim().toUpperCase() as UserStatus;
+        const role = props.role.trim().toUpperCase() as UserRole;
 
-        if (props.id.trim() === ''){
-            throw new InvalidUserError('User id is required');
-        }
         if (props.id.trim() === ''){
             throw new InvalidUserError('User id is required');
         }
@@ -47,14 +48,17 @@ export class User {
         if (props.passwordHash.trim() === '') {
             throw new InvalidUserError('Password hash is required');
         }
-        if (!USER_ROLES.includes(props.role)) {
-            throw new InvalidUserError(`Invalid status: ${props.status}`);
+        if(fullName === '') {
+            throw new InvalidUserError('full name must not be empty')
+        } 
+        if (!USER_ROLES.includes(role)) {
+            throw new InvalidUserError(`Invalid user: ${props.role}`);
         }
-        if (!USER_STATUSES.includes(props.status)){
+        if (!USER_STATUSES.includes(status)){
             throw new InvalidUserError(`Invalid status: ${props.status}`);
         }
 
-        return new User({ ...props, email});
+        return new User({ ...props, email, fullName, role, status});
     }
 
     get id(): string {
@@ -73,6 +77,10 @@ export class User {
         return this.props.passwordHash;
     }
 
+    get fullName(): string | null {
+        return this.props.fullName;
+    }
+
     get role(): UserRole {
         return this.props.role;
     }
@@ -87,6 +95,10 @@ export class User {
 
     withPasswordHash(passwordHash: string): User {
         return User.create({ ...this.props, passwordHash });
+    }
+
+    withFullName(fullName: string): User {
+        return User.create({ ...this.props, fullName});
     }
 
     withStatus(status: UserStatus): User {

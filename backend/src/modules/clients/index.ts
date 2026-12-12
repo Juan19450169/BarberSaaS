@@ -1,0 +1,1 @@
+export { createClientRouter } from './infrastructure/http/client.routes';

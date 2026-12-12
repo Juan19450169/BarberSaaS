@@ -12,6 +12,10 @@ export interface LoginUserOutput {
     readonly accessToken: string;
 }
 
+export interface ITenantStatusChecker {
+    isTenantActive(tenantId: string): Promise<boolean>;
+}
+
 export class InvalidCredentialsError extends Error {
     constructor() {
         super('Invalid credentials');
@@ -26,6 +30,13 @@ export class UserNotActiveError extends Error {
     }
 }
 
+export class TenantNotActiveError extends Error {
+    constructor() {
+        super('La barbería se encuentra inactiva o suspendida.');
+        this.name = 'TenantNotActiveError';
+    }
+}
+
 export class LoginUserUseCase {
     private dummyHash: Promise<string> | null = null;
 
@@ -33,6 +44,7 @@ export class LoginUserUseCase {
         private readonly userRepository: IUserRepository,
         private readonly passwordHasher: IPasswordHasher,
         private readonly tokenManager: ITokenManager,
+        private readonly tenantStatusChecker?: ITenantStatusChecker,
     ) {}
 
     async execute(input: LoginUserInput): Promise<LoginUserOutput> {
@@ -45,10 +57,10 @@ export class LoginUserUseCase {
             input.tenantId,
         );
 
-        //Se compara contra un hash falso si el usuario no existe para igualar 
-        //Tiempos de respuesta y evitar enumeracion de usuarios.
+        // Se compara contra un hash falso si el usuario no existe para igualar
+        // tiempos de respuesta y evitar enumeración de usuarios.
         const hashToCompare = 
-        user !== null ? user.passwordHash : await this.getDummyHash();
+            user !== null ? user.passwordHash : await this.getDummyHash();
         const isPasswordValid = await this.passwordHasher.compare(
             input.password,
             hashToCompare,
@@ -58,8 +70,15 @@ export class LoginUserUseCase {
             throw new InvalidCredentialsError();
         }
 
-        if (!user.isActive()) {
+        if (user.status !== 'ACTIVE' || !user.isActive()) {
             throw new UserNotActiveError();
+        }
+
+        if (this.tenantStatusChecker !== undefined) {
+            const active = await this.tenantStatusChecker.isTenantActive(input.tenantId);
+            if (!active) {
+                throw new TenantNotActiveError();
+            }
         }
 
         const accessToken = this.tokenManager.generateToken({
@@ -72,7 +91,7 @@ export class LoginUserUseCase {
     }
 
     private getDummyHash(): Promise<string> {
-        if(this.dummyHash === null){
+        if (this.dummyHash === null) {
             this.dummyHash = this.passwordHasher.hash('timing-equalization-placeholder');
         }
         return this.dummyHash;

@@ -1,12 +1,10 @@
 import type { Request, Response } from "express";
-import type { CreateBarberUseCase } from "../application/uses-case/CreateBarberUseCase";
 import type { ListBarbersByTenantUseCase } from "../application/uses-case/ListBarberByTenantUseCase";
 import type { 
     SetBarberScheduleUseCase,
     ScheduleItemInput } from '../application/uses-case/SetBarberScheduleUseCase';
 import {
   BarberDomainError,
-  BarberEmailAlreadyExistsError,
   BarberNotFoundError,
   BarberValidationError,
 } from "../domain/BarberErrors";
@@ -34,7 +32,7 @@ interface BarberResponse {
   id: string;
   tenantId: string;
   userId: string;
-  email: string;
+  fullName?: string;
   bio: string | null;
   specialties: string[];
   commissionRate: number;
@@ -44,30 +42,9 @@ interface BarberResponse {
 
 export class BarberController {
   public constructor(
-    private readonly createBarberUseCase: CreateBarberUseCase,
     private readonly listBarbersUseCase: ListBarbersByTenantUseCase,
     private readonly setScheduleUseCase: SetBarberScheduleUseCase,
   ) {}
-
-  public createBarber = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const user = this.requireUser((req as AuthenticatedRequest).user);
-      const body = (req.body ?? {}) as Record<string, unknown>;
-
-      const result = await this.createBarberUseCase.execute({
-        tenantId: user.tenantId,
-        email: String(body["email"] ?? ""),
-        password: String(body["password"] ?? ""),
-        bio: this.optionalString(body["bio"]),
-        specialties: this.parseSpecialties(body["specialties"]),
-        commissionRate: parseFloat(String(body["commissionRate"])),
-      });
-
-      res.status(201).json({ data: this.toResponse(result) });
-    } catch (error: unknown) {
-      this.handleError(res, error);
-    }
-  };
 
   public listBarbers = async (req: Request, res: Response): Promise<void> => {
     try {
@@ -118,20 +95,6 @@ export class BarberController {
     });
   }
 
-  private parseSpecialties(raw: unknown): string[] {
-    if (raw === undefined || raw === null) {
-      return [];
-    }
-    if (!Array.isArray(raw)) {
-      throw new BarberValidationError("specialties debe ser un arreglo de strings");
-    }
-    return raw.map((item: unknown) => String(item));
-  }
-
-  private optionalString(value: unknown): string | null {
-    return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-  }
-
   private requireUser(user: AuthUser | undefined): AuthUser {
     if (user === undefined) {
       throw new BarberValidationError("Usuario autenticado requerido");
@@ -154,7 +117,7 @@ export class BarberController {
       id: details.profile.id,
       tenantId: details.profile.tenantId,
       userId: details.profile.userId,
-      email: details.email,
+      ...(details.fullName !== undefined ? { fullName: details.fullName } : {}),
       bio: details.profile.bio,
       specialties: [...details.profile.specialties],
       commissionRate: details.profile.commissionRate,
@@ -170,10 +133,6 @@ export class BarberController {
     }
     if (error instanceof BarberNotFoundError) {
       res.status(404).json({ error: { code: error.code, message: error.message } });
-      return;
-    }
-    if (error instanceof BarberEmailAlreadyExistsError) {
-      res.status(409).json({ error: { code: error.code, message: error.message } });
       return;
     }
     if (error instanceof BarberDomainError) {

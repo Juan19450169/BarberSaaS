@@ -3,17 +3,14 @@ import {
     InvalidCredentialsError,
     type LoginUserInput,
     type LoginUserUseCase,
+    TenantNotActiveError,
     UserNotActiveError } from '../../application/uses-case/LoginUserUseCase';
-import { 
-    type RegisterUserInput,
-    type RegisterUserUseCase,
-    UserAlreadyExistsError,
-    WeakPasswordError } from '../../application/uses-case/RegisterUserUseCase';
-import { InvalidUserError, USER_ROLES, type UserRole } from '../../domain/User';
-import { UserRepositoryError } from '../PrismaUserRepository';
+
 
 const TENANT_HEADER = 'x-tenant-id';
-const BCRYPT_MAX_INPUT_BYTES = 72;
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 
 class RequestValidationError extends Error {
     constructor(message: string) {
@@ -31,46 +28,40 @@ interface ErrorResponseBody {
 
 export class AuthController {
     constructor(
-        private readonly registerUserUseCase: RegisterUserUseCase,
         private readonly loginUserUseCase: LoginUserUseCase,
+        private readonly resolveTenantBySlug?: (slug: string) => Promise<string | null>
     ){}
 
-    register = async (req: Request, res: Response): Promise<void> => {
+    login = async (req: Request, res: Response): Promise<void> => {
         try {
             const body = this.parseBody(req);
+            const rawTenant = this.resolveTenantId(req, body);
 
-            const input: RegisterUserInput = {
-                tenantId: this.resolveTenantId(req, body),
+            let tenantId = rawTenant;
+            if (!UUID_REGEX.test(rawTenant)) {
+                if (!this.resolveTenantBySlug) {
+                    this.sendError(res, 400, 'BAD_REQUEST', 'Invalid tenant id format');
+                    return;
+                }
+                const foundId = await this.resolveTenantBySlug(rawTenant.toLowerCase());
+                if (!foundId) {
+                    this.sendError(res, 404, 'TENANT_NOT_FOUND', 'La barbería no existe.');
+                    return;
+                }
+                tenantId = foundId;
+            }
+
+            const input: LoginUserInput = {
+                tenantId,
                 email: this.readString(body, 'email'),
-                password: this.readNewPassword(body),
-                //SECURITY: SI ESTE ENPOINT ES PUBLICO, RESTRINGIR ROLES PRIVILEGIADOS
-
-                role: this.readRole(body),
+                password: this.readString(body, 'password'),
             };
 
-            const output = await this.registerUserUseCase.execute(input);
+            const output = await this.loginUserUseCase.execute(input);
 
-            res.status(201).json(output);
+            res.status(200).json(output);
         } catch (error: unknown) {
             this.handleError(res, error);
-        }
-    };
-
-    login = async (req: Request, res: Response): Promise<void> => {
-    try {
-        const body = this.parseBody(req);
-
-        const input: LoginUserInput = {
-            tenantId: this.resolveTenantId(req, body),
-            email: this.readString(body, 'email'),
-            password: this.readString(body, 'password'),
-        };
-
-        const output = await this.loginUserUseCase.execute(input);
-
-        res.status(200).json(output);
-    } catch (error: unknown) {
-        this.handleError(res, error);
         }
     };
 
@@ -116,39 +107,10 @@ export class AuthController {
     return value;
     }
 
-    private readNewPassword(body: Record<string, unknown>): string {
-    const password = this.readString(body, 'password');
-
-    if (Buffer.byteLength(password, 'utf8') > BCRYPT_MAX_INPUT_BYTES) {
-        throw new RequestValidationError(
-        `Field "password" must not exceed ${BCRYPT_MAX_INPUT_BYTES} bytes`,
-        );
-    }
-
-    return password;
-    }
-
-    private readRole(body: Record<string, unknown>): UserRole {
-    const role = this.readString(body, 'role');
-
-    if (!this.isUserRole(role)) {
-        throw new RequestValidationError(
-        `Field "role" must be one of: ${USER_ROLES.join(', ')}`,
-        );
-    }
-
-    return role;
-    }
-
-    private isUserRole(value: string): value is UserRole {
-    return (USER_ROLES as readonly string[]).includes(value);
-    }
 
     private handleError(res: Response, error: unknown): void {
     if (
-        error instanceof RequestValidationError ||
-        error instanceof WeakPasswordError ||
-        error instanceof InvalidUserError
+        error instanceof RequestValidationError
     ) {
         this.sendError(res, 400, 'BAD_REQUEST', error.message);
         return;
@@ -164,16 +126,11 @@ export class AuthController {
         return;
     }
 
-    if (error instanceof UserAlreadyExistsError) {
-        this.sendError(res, 409, 'USER_ALREADY_EXISTS', error.message);
+    if (error instanceof TenantNotActiveError) {
+        this.sendError(res, 403, 'TENANT_NOT_ACTIVE', error.message);
         return;
     }
-
-    if (error instanceof UserRepositoryError && error.code === 'EMAIL_ALREADY_EXISTS') {
-        this.sendError(res, 409, 'USER_ALREADY_EXISTS', error.message);
-        return;
-    }
-
+    
     console.error('[AuthController] Unhandled error:', error);
     this.sendError(res, 500, 'INTERNAL_SERVER_ERROR', 'Internal server error');
     }

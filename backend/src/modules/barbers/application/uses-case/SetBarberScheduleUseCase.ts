@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {  BarberNotFoundError, BarberValidationError } from "../../domain/BarberErrors";
 import type { IBarberRepository } from "../../domain/IBarberRepository";
 import { Schedule } from "../../domain/Schedule";
+import type { TransactionContext } from '../../../../shared/database/TransactionContext';
 
 export interface ScheduleItemInput {
     readonly dayOfWeek: number;
@@ -19,7 +20,7 @@ export interface SetBarberScheduleInput {
 export class SetBarberScheduleUseCase {
     public constructor(private readonly barberRepository: IBarberRepository) {}
 
-    public async execute(input: SetBarberScheduleInput): Promise<readonly Schedule[]> {
+    public async execute(input: SetBarberScheduleInput, ctx?: TransactionContext): Promise<readonly Schedule[]> {
     const tenantId = input.tenantId.trim();
     const barberProfileId = input.barberProfileId.trim();
     if (tenantId === "" || barberProfileId === "") {
@@ -49,11 +50,11 @@ export class SetBarberScheduleUseCase {
         days.add(schedule.dayOfWeek);
     }
 
-    const barber = await this.barberRepository.findById(tenantId, barberProfileId);
+    const barber = await this.barberRepository.findById(tenantId, barberProfileId, ctx);
     if (barber === null) {
         throw new BarberNotFoundError(barberProfileId);
     }
 
-    return this.barberRepository.setSchedules(tenantId, barberProfileId, schedules);
+    return this.barberRepository.setSchedules(tenantId, barberProfileId, schedules, ctx);
     }
 }

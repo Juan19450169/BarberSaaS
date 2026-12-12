@@ -1,5 +1,9 @@
-import { Prisma, Role, UserStatus, type PrismaClient } from "@prisma/client";
-import { BarberEmailAlreadyExistsError, BarberNotFoundError } from "../domain/BarberErrors";
+import { 
+    Prisma,
+    type BarberProfile as BarberProfileModel,
+    type Schedule as ScheduleModel,
+    type PrismaClient } from "@prisma/client";
+import { BarberProfileAlreadyExistsError, BarberNotFoundError, BarberValidationError } from "../domain/BarberErrors";
 import { BarberProfile } from "../domain/BarberProfile";
 import type {
     BarberWithDetails,
@@ -7,36 +11,26 @@ import type {
     IBarberRepository,
 } from "../domain/IBarberRepository";
 import { Schedule } from "../domain/Schedule";
+import type { TransactionContext } from '../../../shared/database/TransactionContext';
 
-const barberInclude = {
-    user: { select: { email: true } },
-    schedules: { orderBy: { dayOfWeek: "asc" } },
+
+const detailsInclude = {
+    schedules: { orderBy: { dayOfWeek: 'asc' } },
+    user: { select: { fullName: true } },
 } satisfies Prisma.BarberProfileInclude;
 
-type BarberRow = Prisma.BarberProfileGetPayload<{ include: typeof barberInclude }>;
-type ScheduleRow = Prisma.ScheduleGetPayload<Record<string, never>>;
+type BarberDetailsRow = Prisma.BarberProfileGetPayload<{ include: typeof detailsInclude }>;
 
 export class PrismaBarberRepository implements IBarberRepository {
     public constructor(private readonly prisma: PrismaClient) {}
 
-    public async createBarber(dto: CreateBarberDTO): Promise<BarberWithDetails> {
+    public async createBarber(dto: CreateBarberDTO, ctx?: TransactionContext): Promise<BarberProfile> {
     const { profile } = dto;
+    const client = this.client(ctx);
 
     try {
-        const row = await this.prisma.$transaction(async (tx) => {
-        await tx.user.create({
-            data: {
-            id: profile.userId,
-            tenantId: profile.tenantId,
-            email: dto.email,
-            passwordHash: dto.passwordHash,
-            role: Role.BARBER,
-            status: UserStatus.ACTIVE,
-            },
-        });
-
-        return tx.barberProfile.create({
-            data: {
+        const row = await client.barberProfile.create({
+        data: {
             id: profile.id,
             tenantId: profile.tenantId,
             userId: profile.userId,
@@ -44,26 +38,27 @@ export class PrismaBarberRepository implements IBarberRepository {
             specialties: [...profile.specialties],
             commissionRate: new Prisma.Decimal(profile.commissionRate),
             isActive: profile.isActive,
-            },
-            include: barberInclude,
+        },
         });
-        });
-
-        return this.toDetails(row);
+        return this.toProfile(row);
     } catch (error: unknown) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        throw new BarberEmailAlreadyExistsError(dto.email);
+        if (this.isKnownError(error, "P2002")) {
+        throw new BarberProfileAlreadyExistsError(profile.userId);
+        }
+        if (this.isKnownError(error, "P2003")) {
+        throw new BarberValidationError("userId no corresponde a un usuario existente");
         }
         throw error;
     }
-    }
+}
 
     public async setSchedules(
     tenantId: string,
     barberProfileId: string,
     schedules: readonly Schedule[],
+    ctx?: TransactionContext,
     ): Promise<readonly Schedule[]> {
-    const rows = await this.prisma.$transaction(async (tx) => {
+    return this.runInTransaction(ctx, async (tx) => {
         const barber = await tx.barberProfile.findFirst({
         where: { id: barberProfileId, tenantId },
         select: { id: true },
@@ -84,19 +79,21 @@ export class PrismaBarberRepository implements IBarberRepository {
         })),
         });
 
-        return tx.schedule.findMany({
+        const rows = await tx.schedule.findMany({
         where: { barberProfileId },
         orderBy: { dayOfWeek: "asc" },
         });
+        return rows.map((row) => this.toSchedule(row));
     });
+}
 
-    return rows.map((row) => this.toSchedule(row));
-    }
-
-    public async listByTenant(tenantId: string): Promise<readonly BarberWithDetails[]> {
-    const rows = await this.prisma.barberProfile.findMany({
+    public async listByTenant(
+    tenantId: string,
+    ctx?: TransactionContext,
+    ): Promise<readonly BarberWithDetails[]> {
+    const rows = await this.client(ctx).barberProfile.findMany({
         where: { tenantId },
-        include: barberInclude,
+        include: detailsInclude,
         orderBy: { createdAt: "asc" },
     });
     return rows.map((row) => this.toDetails(row));
@@ -105,17 +102,73 @@ export class PrismaBarberRepository implements IBarberRepository {
     public async findById(
     tenantId: string,
     barberProfileId: string,
+    ctx?: TransactionContext,
     ): Promise<BarberWithDetails | null> {
-    const row = await this.prisma.barberProfile.findFirst({
+    const row = await this.client(ctx).barberProfile.findFirst({
         where: { id: barberProfileId, tenantId },
-        include: barberInclude,
+        include: detailsInclude,
     });
     return row === null ? null : this.toDetails(row);
     }
 
-    private toDetails(row: BarberRow): BarberWithDetails {
-    return {
-        profile: new BarberProfile({
+    public async findByUserId(
+    userId: string,
+    tenantId: string,
+    ctx?: TransactionContext,
+    ): Promise<BarberProfile | null> {
+    const row = await this.client(ctx).barberProfile.findFirst({
+        where: { userId, tenantId },
+    });
+    return row === null ? null : this.toProfile(row);
+    }
+
+    public async listByUserIds(
+    userIds: readonly string[],
+    tenantId: string,
+    ctx?: TransactionContext,
+    ): Promise<BarberProfile[]> {
+    if (userIds.length === 0) {
+        return [];
+    }
+    const rows = await this.client(ctx).barberProfile.findMany({
+        where: { tenantId, userId: { in: [...userIds] } },
+        orderBy: { createdAt: "asc" },
+    });
+    return rows.map((row) => this.toProfile(row));
+    }
+
+    private client(ctx: TransactionContext | undefined): TransactionContext {
+    return ctx ?? this.prisma;
+    }
+
+    public async setActiveByUserId(
+        userId: string, 
+        tenantId: string, 
+        isActive: boolean, 
+        ctx?: TransactionContext): Promise<BarberProfile | null> {
+        const db = ctx ?? this.prisma;
+        const { count } = await db.barberProfile.updateMany({
+            where: { userId, tenantId },
+            data: { isActive }
+        });
+        if(count === 0){
+            return null;
+        }
+        return this.findByUserId(userId, tenantId, ctx)
+    }
+
+    private async runInTransaction<T>(
+    ctx: TransactionContext | undefined,
+    work: (tx: TransactionContext) => Promise<T>,
+    ): Promise<T> {
+    if (ctx !== undefined) {
+        return work(ctx);
+    }
+    return this.prisma.$transaction((tx) => work(tx));
+    }
+
+    private toProfile(row: BarberProfileModel): BarberProfile {
+    return new BarberProfile({
         id: row.id,
         tenantId: row.tenantId,
         userId: row.userId,
@@ -123,13 +176,18 @@ export class PrismaBarberRepository implements IBarberRepository {
         specialties: row.specialties,
         commissionRate: row.commissionRate.toNumber(),
         isActive: row.isActive,
-        }),
-        email: row.user.email,
-        schedule: row.schedules.map((schedule: ScheduleRow) => this.toSchedule(schedule)),
-    };
+    });
     }
 
-    private toSchedule(row: ScheduleRow): Schedule {
+    private toDetails(row: BarberDetailsRow): BarberWithDetails & { fullName?: string } {
+    return {
+    profile: this.toProfile(row),
+    schedule: row.schedules.map((schedule) => this.toSchedule(schedule)),
+    ...(row.user.fullName !== null ? { fullName: row.user.fullName } : {}),
+    };
+}
+
+    private toSchedule(row: ScheduleModel): Schedule {
     return new Schedule({
         id: row.id,
         barberProfileId: row.barberProfileId,
@@ -138,5 +196,9 @@ export class PrismaBarberRepository implements IBarberRepository {
         endTime: row.endTime,
         isWorking: row.isWorking,
     });
+    }
+
+    private isKnownError(error: unknown, code: string): boolean {
+    return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
     }
 }

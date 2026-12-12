@@ -1,0 +1,56 @@
+name: BarberSaaS Multi-Tenant CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  e2e-tests:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: barbersaas_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/barbersaas_test?schema=public
+      JWT_SECRET: ci-super-secret-jwt-key-32-chars-minimum!!
+      SUPERADMIN_REGISTRATION_KEY: ci-superadmin-registration-key-12345
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Generar cliente Prisma y aplicar migraciones
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
+
+      - name: Ejecutar suite E2E Multi-Tenant
+        run: npm test

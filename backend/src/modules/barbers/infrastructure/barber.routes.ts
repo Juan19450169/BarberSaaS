@@ -1,6 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
 import { Router, type Request, type RequestHandler } from "express";
-import { CreateBarberUseCase } from "../application/uses-case/CreateBarberUseCase";
 import { ListBarbersByTenantUseCase } from "../application/uses-case/ListBarberByTenantUseCase";
 import { SetBarberScheduleUseCase } from "../application/uses-case/SetBarberScheduleUseCase";
 import { BarberController } from "./BarberController";
@@ -32,16 +31,15 @@ const requireRoles =
 export function createBarberRouter(deps: BarberRouterDeps): Router {
   const repository = new PrismaBarberRepository(deps.prisma);
   const controller = new BarberController(
-    new CreateBarberUseCase(repository),
     new ListBarbersByTenantUseCase(repository),
     new SetBarberScheduleUseCase(repository),
   );
 
   const router = Router();
   const adminRoles = requireRoles("OWNER", "ADMIN");
+  const viewBarberRoles = requireRoles("OWNER", "ADMIN", "BARBER", "RECEPTIONIST", "CUSTOMER");
 
-  router.post("/", deps.authMiddleware, adminRoles, controller.createBarber);
-  router.get("/", deps.authMiddleware, controller.listBarbers);
+  router.get("/", deps.authMiddleware, viewBarberRoles, controller.listBarbers);
   router.put("/:id/schedules", deps.authMiddleware, adminRoles, controller.setSchedules);
 
   return router;
